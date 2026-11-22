@@ -1,0 +1,539 @@
+\section{Experimental Setup}
+\label{sec:bsetup}
+
+The main evaluation uses two standard benchmarks for learned communication in MARL, Traffic Junction~\cite{sukhbaatar2016commnet,singh2019ic3net} and Predator--Prey~\cite{singh2019ic3net}, under the fault model of Section~\ref{sec:threat}. Each configuration is trained with ten seeds and tested on 1,000 episodes per fault condition and seed. Convergence is checked with a criterion fixed before the test runs. A preliminary, reduced-budget study on the hierarchical wildfire benchmark \textsc{HierFire} is reported in Appendix~\ref{sec:setup}. Both benchmarks here are flat teams. Every agent sends and receives, no agent coordinates the others, and agents cannot observe each other's border regions. The evaluation therefore exercises the reliability estimator, the risk-conditioned gate, the modes normal (N), selective (S), and fallback (F), and the shield. It does not exercise the coordinator level or verify mode~V (Section~\ref{sec:verify}).
+
+\subsection{Benchmarks}
+\label{sec:benchmarks}
+
+\paragraph{Traffic Junction (TJ).} We use the easy version of Sukhbaatar \textit{et al.}~\cite{sukhbaatar2016commnet}, as specified by Singh \textit{et al.}~\cite{singh2019ic3net}. Two one-way roads cross at the center of a $7\times7$ grid. At most five cars are on the grid at a time, and a car enters at each entry point with probability 0.3 per step. Cars have vision 0: each car observes only its own position, route, previous action, and time on the road. Their actions are gas and brake. Each car receives the reward $-10\,C_t^i-0.01\,\tau_t^i$ per step, where $C_t^i$ indicates that the car shares a cell with another car and $\tau_t^i$ is its time on the road. Episodes last 20 steps, and an episode succeeds if no collision occurs. Our safety cost is the number of car--step collisions in an episode. It is constrained by $\mathrm{CVaR}_{0.9}\le d=2$ in~\eqref{eq:objective}, and the shield of Section~\ref{sec:shield} makes a car brake when an accepted report places another car in its next cell, or when the car is about to enter the junction from the vertical road while a horizontal car is about to enter it. Because cars are blind, every piece of information about other cars comes from messages.
+
+\paragraph{Predator--Prey (PP).} We use the cooperative Predator--Prey task of Singh \textit{et al.}~\cite{singh2019ic3net} on a $10\times10$ grid with 40 steps (their medium grid and horizon), with five instead of ten predators, vision 1 ($3\times3$ view), a stationary prey, and actions stay, up, down, left, and right. Each predator receives $-0.05$ per step when it is not on the prey cell and 0 when it is. The task metric is the capture rate, the share of predators on the prey cell at the end of the episode. PP has no safety cost, so the shield and the risk term of~\eqref{eq:risk} are inactive (the risk term multiplies the tail of the cost return, which is zero). On PP, \method{} therefore reduces to the factorized, uncertainty-aware gate and the learned modes.
+
+\paragraph{Messages.} In both benchmarks each agent transmits a fixed report of its own observation at every step: in TJ its activity flag, position, route, and normalized time on the road, and in PP its position, whether it sees the prey, the prey position if seen, and whether it is on the prey cell. Message contents are not learned. This differs from CommNet and IC3Net and matches the design of \method{}, which concerns what a receiver does with messages that a faulty channel delivers. Both environments are vectorized reimplementations written for this study, not the original code, and they share common random numbers across methods for a given seed.
+
+\subsection{Fault Conditions}
+\label{sec:bfaults}
+
+The channel implements the fault types of Section~\ref{sec:threat} on every sender--receiver link: Bernoulli loss (F1), Gilbert--Elliott burst loss (F2), random delay (F3), additive Gaussian corruption (F4), replay of old messages (F5), and two compromised senders whose reports are perturbed in a misleading direction by $\varepsilon$ (F6). In TJ a compromised car shifts its reported position. In PP a compromised predator claims to see the prey at a location displaced by $\varepsilon$ from the true one in both coordinates. Compound conditions combine faults (C1: F1+F4, C2: F2+F6, C3: F3+F5+F6). Held-out conditions are not used in training: a long burst outage with heavy corruption and two compromised senders (U1), a relay in which a quarter of the links pass through a lossy, delayed intermediate (U2), three compromised senders (U3), and two compromised senders whose perturbation ramps up linearly (slow drift, U4). Table~\ref{tab:bfaults} lists the settings. Time-based settings are scaled to the episode length (TJ 20 steps, PP 40 steps). A loss sweep varies the Bernoulli loss probability from 0 to 0.6 with no other fault.
+
+\begin{table}[t]
+\centering
+\caption{Fault conditions on the benchmarks. Time-based settings are given as TJ / PP. Training draws each parameter from a range around the test value (curriculum of Table~\ref{tab:bhyper}).}
+\label{tab:bfaults}
+\footnotesize
+\begin{tabular}{@{}lll@{}}
+\toprule
+Condition & Fault & Test setting \\
+\midrule
+F1 & Bernoulli loss & $p=0.3$ \\
+F2 & Gilbert--Elliott burst loss & mean burst 4 / 8 steps, 25\% of time in outage \\
+F3 & Random delay & up to 3 / 6 steps \\
+F4 & Gaussian corruption & $p=0.5$, $\sigma=0.5$ \\
+F5 & Replay & $p=0.5$, age 2--5 / 5--15 steps \\
+F6 & Misleading senders & 2 compromised, $\varepsilon=0.4$ \\
+\midrule
+C1, C2, C3 & Compound & F1+F4, F2+F6, F3+F5+F6 \\
+\midrule
+U1 & Outage, corruption, misleading & burst 6 / 12, 35\% outage; $p=0.6$, $\sigma=0.8$; 2 at $\varepsilon=0.5$ \\
+U2 & Relay & 25\% of links relayed (loss 0.15, 1--3 extra steps of delay) \\
+U3 & More misleading senders & 3 compromised, $\varepsilon=0.4$ \\
+U4 & Slow drift & 2 compromised, $\varepsilon$ ramps to 0.4 over 10 / 20 steps \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Methods, Baselines, and Bounds}
+\label{sec:bmethods}
+
+All methods are configurations of one code base with shared encoders, the gated attention aggregator of~\eqref{eq:attention}, per-agent MAPPO actors and critics with parameter sharing~\cite{yu2022mappo}, and the hyperparameters of Table~\ref{tab:bhyper}. They are the flat counterparts of the configurations in Appendix~\ref{sec:baselines}. \textbf{Comm-MAPPO} accepts every delivered message and is trained on clean communication. \textbf{Comm-MAPPO+Drop} adds message dropout ($p=0.2$)~\cite{kim2019messagedropout} and Gaussian message noise ($\sigma=0.05$) during training, with the fault curriculum. \textbf{ADMAC-F} gates every message with a single learned reliability head that sees the same features and metadata as \method{}, without factorization, uncertainty, risk term, modes, or shield, in the spirit of ADMAC~\cite{yu2024admac}. \textbf{Beta-Rep} replaces learned reliability with a Beta-reputation model~\cite{josang2002beta,teacy2006travos} whose evidence counts decay by 0.95 per arrival. A message counts as a positive outcome if its positions lie on the grid (and, in TJ, on a road), if it moved at most one cell since the link's previous message, and, in PP, if a claimed prey location agrees with the receiver's own when both see the prey. \textbf{HPSF} fills stale or missing reports with a GRU predictor trained on the true reports~\cite{sun2026warehouse} and uses our one-step shield. The \textbf{oracle gate} accepts exactly the fresh and unaltered messages according to the injected labels, with the shield, and serves as a reference for message classification, not as a method. \textbf{No-Comm} discards all messages and also uses the shield, which is then inactive because no report is accepted. Comm-MAPPO, Comm-MAPPO+Drop, ADMAC-F, and Beta-Rep have no shield, so in TJ their comparison with the shielded configurations combines the effect of the shield with that of message handling. The ablations remove one component of \method{} at a time: the channel--content split (single reliability head inside \method{}), the uncertainty term (gating on the point estimate $\bar\rho$ instead of the lower bound), the risk term ($\kappa=0$, TJ only), the learned mode selector (replaced by the fixed hysteresis rule of Section~\ref{sec:modes}), and the shield (TJ only).
+
+\subsection{Training, Budget, and Convergence Criterion}
+\label{sec:bprotocol}
+
+Each run trains for a fixed number of PPO iterations with 32 parallel episodes per iteration: 500 iterations in TJ ($3.2\times10^{5}$ environment steps) and 400 iterations in PP ($5.12\times10^{5}$ steps). These budgets were chosen in pilot runs with a separate seed (seed 100), which were used to remove implementation errors and to check that validation performance had leveled off. The pilot runs were evaluated only on validation episodes and are not part of any reported result. Every configuration has ten seeds (0--9). Training uses the fault curriculum of the main study: 20\% of the iterations on clean communication, then 40\% with isolated faults, then 40\% with isolated and compound faults, with 15\% of the episodes kept clean throughout. Comm-MAPPO is trained on clean communication only. Learning rates are $10^{-3}$ for actor and critic and $3\times10^{-3}$ for the reliability heads. All other settings are listed in Table~\ref{tab:bhyper} and are identical for all methods, without per-method tuning. Every tenth iteration the policy is evaluated greedily on 64 validation episodes in each of the conditions clean, C1, C2, and C3. The validation score is the mean task metric over these four conditions.
+
+We call a run converged if, over the last 25\% of its validation points, the total change implied by the least-squares slope of the validation score is below 2 percentage points, or the 95\% confidence interval of the slope contains zero. The criterion was fixed before the test runs and is applied to every run. After training, the temperatures of the reliability heads are fitted on 192 compound-fault episodes that are not used for testing. Each policy is then evaluated greedily on 1,000 test episodes per condition (clean, F1--F6, C1--C3, U1--U4) and on 500 episodes per loss level of the sweep. Test, validation, and calibration episodes use disjoint random seeds. All 240 runs (13 configurations in TJ and 11 in PP, ten seeds each) completed. Runs were executed on the laptop CPU described in Appendix~\ref{sec:protocol}, with six concurrent single-thread runs.
+
+\paragraph{Follow-up experiments.} After the main study, we ran two follow-up experiments to test whether its two main limitations change its conclusions. Both were decided after the results of the main study were known. We therefore report them separately (Section~\ref{sec:bfollow}) and do not replace the main study with them. (i)~\emph{Longer training in PP.} Only 4--6 of 10 runs of each PP baseline met the convergence criterion. We therefore retrained the five baselines, \method{}, and the two bounds for 1,200 iterations ($1.536\times10^{6}$ environment steps), three times the main budget, with the same seeds and settings. The PP ablations were not retrained. (ii)~\emph{A feasible cost budget in TJ.} The budget $d=2$ was infeasible for every method. We therefore retrained the same eight TJ configurations with $d=6$, the smallest integer above the training $\mathrm{CVaR}_{0.9}$ of No-Comm in the main study (5.28), that is, a budget that a policy without messages meets. All other settings, including the 500 iterations, were unchanged. The follow-ups comprise 160 runs, all of which completed. They were executed with 13 concurrent single-thread runs, so their training times are not comparable with those of the main study and are not reported.
+
+\begin{table}[t]
+\centering
+\caption{Hyperparameters of the benchmark study (identical for all methods unless a method does not use the component).}
+\label{tab:bhyper}
+\setlength{\tabcolsep}{4pt}
+\footnotesize
+\begin{tabular}{@{}lc|lc@{}}
+\toprule
+Parameter & Value & Parameter & Value \\
+\midrule
+PPO iterations (TJ / PP) & 500 / 400 & Parallel episodes & 32 \\
+Actor / critic LR & $10^{-3}$ / $10^{-3}$ & Reliability LR & $3\times10^{-3}$ \\
+Discount $\gamma$ & 0.99 & GAE $\lambda_{\mathrm{GAE}}$ & 0.95 \\
+PPO clip & 0.2 & Epochs / minibatches & 4 / 2 \\
+Entropy $c_e$ & 0.01 & Max grad norm & 0.5 \\
+Hidden width & 64 & Message embedding $d_m$ & 32 \\
+Attention heads & 4 & Quantiles per critic & 16 \\
+Channel GRU hidden & 32 & Credibility width & 64 \\
+$\tau_0$ / $T_g$ & 0.5 / 0.1 & $\lambda_u$ / $\kappa$ & 1.0 / 1.0 \\
+CVaR level $\alpha$ & 0.9 & Budget $d$ (TJ) & 2 \\
+$\eta_\lambda$ / $\lambda_{\max}$ & 0.05 / 20 & Hysteresis $H$ / outage $L$ & 2 / 3 \\
+$c_{\mathrm{sw}}$ & 0.05 & $\beta_{\mathrm{KL}}$ (annealed) & 0--0.05 \\
+Curriculum split & 0.2 / 0.4 / 0.4 & Clean share in training & 15\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Metrics and Statistics}
+\label{sec:bmetrics}
+
+The task metrics are the success rate (TJ) and the capture rate (PP). In TJ we also report the mean episode cost (collisions) and its empirical $\mathrm{CVaR}_{0.9}$, and in PP the episode return. Reliability metrics are computed on all messages pooled over the test conditions, with the injected labels as ground truth, as in Appendix~\ref{sec:metrics}: ECE with 15 bins~\cite{naeini2015ece}, Brier score, and AUROC of $\bar\rho$, and the false acceptance and false rejection rates (FAR, FRR) of the actual gate decisions. The statistical unit is the seed. For each seed we average over episodes and over the conditions of a group (clean; isolated F1--F6; compound C1--C3; held-out U1--U4), and we report the mean over the ten seeds with a 95\% percentile bootstrap interval over seeds (10,000 resamples)~\cite{agarwal2021precipice}. \method{} is compared with each of the five baselines by Welch's $t$-test with Hedges' $g$. All comparisons in one table form one family, adjusted by the Holm--Bonferroni procedure. The oracle gate and No-Comm are reference bounds and are not tested. Ablations form a separate family per benchmark.
+
+\section{Results}
+\label{sec:bresults}
+
+\subsection{Convergence}
+\label{sec:bconv}
+
+Fig.~\ref{fig:bcurves} shows the validation learning curves and Table~\ref{tab:bconv} applies the convergence criterion. Across all configurations, 107 of 130 TJ runs and 73 of 110 PP runs met the criterion. For \method{}, 8 of 10 TJ runs and 7 of 10 PP runs met it. In PP, the baselines converged less often (4--6 of 10 runs), and for the baseline runs that did not converge the validation score still changed by up to 14.8 percentage points over the last quarter of training. These PP comparisons are therefore made at a fixed budget at which not every run has leveled off. In TJ, the Lagrange multiplier reached its upper limit $\lambda_{\max}=20$ in every run and stayed there, and the training CVaR remained above the budget $d=2$ for every configuration, including No-Comm (Table~\ref{tab:bconv}). The constraint was therefore infeasible for all methods at this budget. We return to this in Section~\ref{sec:btj}. Section~\ref{sec:bfollow} repeats both comparisons with three times the PP budget and with a feasible TJ budget. Longer training did not raise the share of converged PP baseline runs.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[name=tj, width=0.45\textwidth, height=0.36\textwidth, xlabel={Environment steps ($10^6$)}, ylabel={Validation success (\%)}, title={Traffic Junction}, title style={font=\footnotesize}, label style={font=\footnotesize}, tick label style={font=\scriptsize}, ymin=0, ymax=100, xmin=0, xmax=0.32, grid=major, grid style={gray!20}, no markers, line width=0.9pt, legend to name=blegend, legend columns=4, legend style={font=\scriptsize, draw=none}]
+\addplot[color=cGray] table[x=x, y=y] {
+<<CURVE:tj:comm_mappo>>
+};
+\addlegendentry{Comm-MAPPO}
+\addplot[color=cGreen] table[x=x, y=y] {
+<<CURVE:tj:comm_drop>>
+};
+\addlegendentry{Comm-MAPPO+Drop}
+\addplot[color=cOrange] table[x=x, y=y] {
+<<CURVE:tj:admac>>
+};
+\addlegendentry{ADMAC-F}
+\addplot[color=cBrown] table[x=x, y=y] {
+<<CURVE:tj:beta_rep>>
+};
+\addlegendentry{Beta-Rep}
+\addplot[color=cPurple] table[x=x, y=y] {
+<<CURVE:tj:hpsf>>
+};
+\addlegendentry{HPSF}
+\addplot[color=cBlue, line width=1.4pt] table[x=x, y=y] {
+<<CURVE:tj:ricor>>
+};
+\addlegendentry{\method{}}
+\addplot[color=cTeal, dashed] table[x=x, y=y] {
+<<CURVE:tj:oracle>>
+};
+\addlegendentry{Oracle gate}
+\addplot[color=cRed, dashed] table[x=x, y=y] {
+<<CURVE:tj:no_comm>>
+};
+\addlegendentry{No-Comm}
+\end{axis}
+\begin{axis}[at={(tj.east)}, anchor=west, xshift=0.12\textwidth, width=0.45\textwidth, height=0.36\textwidth, xlabel={Environment steps ($10^6$)}, ylabel={Validation capture (\%)}, title={Predator--Prey}, title style={font=\footnotesize}, label style={font=\footnotesize}, tick label style={font=\scriptsize}, ymin=0, ymax=100, xmin=0, xmax=0.512, grid=major, grid style={gray!20}, no markers, line width=0.9pt]
+\addplot[color=cGray] table[x=x, y=y] {
+<<CURVE:pp:comm_mappo>>
+};
+\addplot[color=cGreen] table[x=x, y=y] {
+<<CURVE:pp:comm_drop>>
+};
+\addplot[color=cOrange] table[x=x, y=y] {
+<<CURVE:pp:admac>>
+};
+\addplot[color=cBrown] table[x=x, y=y] {
+<<CURVE:pp:beta_rep>>
+};
+\addplot[color=cPurple] table[x=x, y=y] {
+<<CURVE:pp:hpsf>>
+};
+\addplot[color=cBlue, line width=1.4pt] table[x=x, y=y] {
+<<CURVE:pp:ricor>>
+};
+\addplot[color=cTeal, dashed] table[x=x, y=y] {
+<<CURVE:pp:oracle>>
+};
+\addplot[color=cRed, dashed] table[x=x, y=y] {
+<<CURVE:pp:no_comm>>
+};
+\end{axis}
+\end{tikzpicture}
+
+\pgfplotslegendfromname{blegend}
+\caption{Validation learning curves on the benchmarks (mean over ten seeds; validation score averaged over the conditions clean, C1, C2, and C3, 64 episodes each, evaluated every ten iterations).}
+\label{fig:bcurves}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Convergence at the end of training. Converged: runs meeting the criterion of Section~\ref{sec:bprotocol}. $|\Delta|$: absolute change of the validation score over the last quarter of training implied by the fitted slope, in percentage points (mean and maximum over seeds). TJ only: final Lagrange multiplier (mean), maximum change of the multiplier over the last quarter, and training $\mathrm{CVaR}_{0.9}$ of the episode cost over the last quarter (budget $d=2$).}
+\label{tab:bconv}
+\setlength{\tabcolsep}{3pt}
+\footnotesize
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Configuration & Converged & mean $|\Delta|$ & max $|\Delta|$ & $\lambda$ & max $|\Delta\lambda|$ & CVaR \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{Traffic Junction}} \\
+<<TAB:tab_conv_tj>>
+\midrule
+\multicolumn{7}{@{}l}{\textit{Predator--Prey}} \\
+<<TAB:tab_conv_pp_pad>>
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Predator--Prey}
+\label{sec:bpp}
+
+Table~\ref{tab:bmain_pp} reports the capture rate and return, and Table~\ref{tab:btests_pp} the tests of \method{} against each baseline. Under clean communication and isolated faults, no difference between \method{} and a baseline was significant after Holm correction. Under compound faults, \method{} had the highest capture rate (84.2\% versus 60.0--74.6\% for the baselines), and all five differences were significant (+9.6 to +24.2 percentage points). Under held-out faults, its capture rate of 81.5\% was significantly higher than those of four baselines, but its advantage over ADMAC-F (+5.8 points) was not significant ($p_{\mathrm{Holm}}=0.074$). In total, 13 of the 30 comparisons were significant, all in favor of \method{}.
+
+The per-condition results (Table~\ref{tab:bpercond_pp}) show where this advantage comes from. In PP, loss, burst loss, delay, corruption, replay, and relaying (F1--F5, C1, U2) barely affected any communicating method, and the loss sweep was flat for all of them (Fig.~\ref{fig:bsweep}). The prey is stationary, so a single delivered sighting is enough, and stale or partly corrupted reports of it are still useful. The conditions that hurt were those with compromised senders (F6, C2, C3, U1, U3). In these conditions Comm-MAPPO fell to 30.9--45.0\% and the other baselines to 49.9--70.8\%, below the 78.5--81.3\% of No-Comm. \method{} reached 70.4--81.6\% in the same conditions. It therefore stayed close to the No-Comm bound under misleading senders while keeping most of the benefit of communication otherwise (88.3\% under clean communication versus 80.9\% for No-Comm). It did not clearly exceed No-Comm under compromised senders: it was within 3.5 points of No-Comm in F6, C2, C3, and U1, and 10.9 points below it with three compromised senders (U3). Under the slow-drift adversary (U4) it was below Comm-MAPPO (89.3\% versus 95.3\%). The PP gain is thus robustness to misleading reports, not better use of honest reports during an attack. In PP the risk term and the shield are inactive (Section~\ref{sec:benchmarks}), so this gain is due to the gate and the modes. In a separate Holm family of four tests against No-Comm, \method{} was significantly above it under clean communication (+7.4 points), isolated faults (+7.5), and compound faults (+4.6), but not under held-out faults (+0.7). Section~\ref{sec:bfollow} repeats this comparison at three times the training budget.
+
+\begin{table}[t]
+\centering
+\caption{Predator--Prey: capture rate (\%) per condition group and episode return under compound and held-out faults. Mean over ten seeds with 95\% bootstrap interval over seeds.}
+\label{tab:bmain_pp}
+\setlength{\tabcolsep}{3pt}
+\footnotesize
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{4}{c}{Capture rate (\%)} & \multicolumn{2}{c}{Return} \\
+\cmidrule(lr){2-5}\cmidrule(l){6-7}
+Method & Clean & Isolated & Compound & Held-out & Compound & Held-out \\
+\midrule
+<<TAB:tab_main_pp>>
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Predator--Prey: difference \method{} minus baseline (capture rate in percentage points, return). Below each difference: Holm-adjusted $p$-value over the 30 comparisons; Hedges' $g$. $^{*}$: $p_{\mathrm{Holm}}<0.05$.}
+\label{tab:btests_pp}
+\setlength{\tabcolsep}{2.5pt}
+\footnotesize
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{4}{c}{Capture rate} & \multicolumn{2}{c}{Return} \\
+\cmidrule(lr){2-5}\cmidrule(l){6-7}
+Baseline & Clean & Isolated & Compound & Held-out & Compound & Held-out \\
+\midrule
+<<TAB:tab_tests_pp>>
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table*}[t]
+\centering
+\caption{Task metric (\%) per test condition, mean over ten seeds. Top: Predator--Prey capture rate. Bottom: Traffic Junction success rate. Conditions with compromised senders: F6, C2, C3, U1, U3, U4.}
+\label{tab:bpercond_pp}
+\setlength{\tabcolsep}{1.4pt}
+\scriptsize
+\begin{tabular}{@{}lcccccccccccccc@{}}
+\toprule
+Method & Clean & F1 & F2 & F3 & F4 & F5 & F6 & C1 & C2 & C3 & U1 & U2 & U3 & U4 \\
+\midrule
+\multicolumn{15}{@{}l}{\textit{Predator--Prey (capture rate)}} \\
+<<TAB:tab_percond_pp>>
+\midrule
+\multicolumn{15}{@{}l}{\textit{Traffic Junction (success rate)}} \\
+<<TAB:tab_percond_tj>>
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Traffic Junction}
+\label{sec:btj}
+
+Table~\ref{tab:bmain_tj} reports success and cost, and Table~\ref{tab:btests_tj} the tests. The TJ results do not support the proposed method under faults. Under clean communication, \method{} succeeded in 79.5\% of the episodes, far above the four unshielded baselines (25.2--29.0\%), and not significantly different from HPSF (86.7\%). Under isolated faults it was also above the unshielded baselines (39.3\% versus 26.4--28.4\%). Under compound and held-out faults, however, it was significantly below them (16.3\% versus 26.5--27.5\% under compound faults, and 20.9\% versus 26.2--28.1\% under held-out faults), and it had eight to nine times their collision cost. It was also below HPSF under held-out faults ($-7.5$ points, significant) and had about twice HPSF's cost under compound and held-out faults. Of the 40 comparisons, 37 were significant, but in different directions: in favor of \method{} under clean communication and isolated faults against the unshielded baselines, and against \method{} under compound and held-out faults and in cost.
+
+Two observations explain these results. First, the learned action policies did not learn to use messages. The policies of Comm-MAPPO+Drop and No-Comm produced identical outcomes in every seed, and Comm-MAPPO, ADMAC-F, and Beta-Rep came within a few points of them in every condition (Table~\ref{tab:bpercond_pp}). Removing the shield from \method{} also gave exactly the No-Comm outcome (Table~\ref{tab:bablation_tj}). Blind cars can only avoid collisions by braking on information from messages, and none of the policies learned to do this within $3.2\times10^{5}$ steps. The task performance of the shielded configurations in TJ is therefore produced by the rule-based shield acting on accepted messages, and the comparison between the gates is a comparison of how well they feed the shield. Second, when the shield acts on wrong or missing information, it is worse than no shield. A car that brakes stays on the road, a car whose report was lost or falsified can then drive into it, and collisions are counted per car and step. Under the compound and held-out conditions with compromised senders (C2, C3, U1, U3), every shielded configuration, including the oracle gate, fell below the unshielded ones, and under delay (F3) the oracle gate, which rejects every delayed message, reached only 14.1\%. Because no method could meet the cost budget, the multiplier saturated, and the primal--dual scheme did not shape behavior differently across methods. Section~\ref{sec:bfollow} shows that the same pattern holds with a budget that the unshielded configurations meet.
+
+Within the shielded configurations, \method{} was better than HPSF and the oracle gate under random loss. At loss 0.6 its success was 31.1\%, against 24.0\% for HPSF and 17.2\% for the oracle gate, and its bootstrap interval lay above theirs (Fig.~\ref{fig:bsweep}). Under delay and replay (F3, F5) it was also above both. Under compromised senders it was below HPSF in all six conditions (F6, C2, C3, U1, U3, U4). Its estimator separated reliable from unreliable messages well (Section~\ref{sec:brel}), so the deficit is not a failure to detect falsified reports. A likely reason is that a rejected report leaves the shield as blind as a lost one.
+
+\begin{table}[t]
+\centering
+\caption{Traffic Junction: success rate (\%) per condition group, and mean episode cost (collisions) and $\mathrm{CVaR}_{0.9}$ of the cost under compound and held-out faults. Mean over ten seeds with 95\% bootstrap interval over seeds. Comm-MAPPO, Comm-MAPPO+Drop, ADMAC-F, and Beta-Rep have no shield.}
+\label{tab:bmain_tj}
+\setlength{\tabcolsep}{3pt}
+\footnotesize
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & \multicolumn{4}{c}{Success (\%)} \\
+\cmidrule(l){2-5}
+Method & Clean & Isolated & Compound & Held-out \\
+\midrule
+<<TAB:tab_main_tj_succ>>
+\midrule
+ & \multicolumn{2}{c}{Compound faults} & \multicolumn{2}{c}{Held-out faults} \\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+ & Cost & CVaR & Cost & CVaR \\
+\midrule
+<<TAB:tab_main_tj_cost>>
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table*}[t]
+\centering
+\caption{Traffic Junction: difference \method{} minus baseline (success in percentage points; mean cost in collisions per episode, where negative values favor \method{}). Below each difference: Holm-adjusted $p$-value over the 40 comparisons; Hedges' $g$. $^{*}$: $p_{\mathrm{Holm}}<0.05$. The family also contains the ten CVaR comparisons (compound and held-out), which are not shown: all ten were significant, with higher CVaR for \method{} than for every baseline.}
+\label{tab:btests_tj}
+\setlength{\tabcolsep}{2.5pt}
+\footnotesize
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{4}{c}{Success} & \multicolumn{2}{c}{Cost} \\
+\cmidrule(lr){2-5}\cmidrule(l){6-7}
+Baseline & Clean & Iso. & Comp. & Held & Comp. & Held \\
+\midrule
+<<TAB:tab_tests_tj_nocvar>>
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[name=stj, width=0.45\textwidth, height=0.36\textwidth, xlabel={Loss probability}, ylabel={Success (\%)}, title={Traffic Junction}, title style={font=\footnotesize}, label style={font=\footnotesize}, tick label style={font=\scriptsize}, ymin=0, ymax=100, grid=major, grid style={gray!20}, line width=0.9pt, mark size=1.6pt]
+\addplot[color=cGray, mark=square*] table[x=x, y=y] {
+<<SWEEP:tj:comm_mappo>>
+};
+\addplot[color=cGreen, mark=triangle*] table[x=x, y=y] {
+<<SWEEP:tj:comm_drop>>
+};
+\addplot[color=cOrange, mark=diamond*] table[x=x, y=y] {
+<<SWEEP:tj:admac>>
+};
+\addplot[color=cBrown, mark=x] table[x=x, y=y] {
+<<SWEEP:tj:beta_rep>>
+};
+\addplot[color=cPurple, mark=pentagon*] table[x=x, y=y] {
+<<SWEEP:tj:hpsf>>
+};
+\addplot[color=cBlue, mark=*, line width=1.4pt] table[x=x, y=y] {
+<<SWEEP:tj:ricor>>
+};
+\addplot[color=cTeal, dashed, mark=o] table[x=x, y=y] {
+<<SWEEP:tj:oracle>>
+};
+\addplot[color=cRed, dashed, mark=none] table[x=x, y=y] {
+<<SWEEP:tj:no_comm>>
+};
+\end{axis}
+\begin{axis}[at={(stj.east)}, anchor=west, xshift=0.12\textwidth, width=0.45\textwidth, height=0.36\textwidth, xlabel={Loss probability}, ylabel={Capture (\%)}, title={Predator--Prey}, title style={font=\footnotesize}, label style={font=\footnotesize}, tick label style={font=\scriptsize}, ymin=0, ymax=100, grid=major, grid style={gray!20}, line width=0.9pt, mark size=1.6pt]
+\addplot[color=cGray, mark=square*] table[x=x, y=y] {
+<<SWEEP:pp:comm_mappo>>
+};
+\addplot[color=cGreen, mark=triangle*] table[x=x, y=y] {
+<<SWEEP:pp:comm_drop>>
+};
+\addplot[color=cOrange, mark=diamond*] table[x=x, y=y] {
+<<SWEEP:pp:admac>>
+};
+\addplot[color=cBrown, mark=x] table[x=x, y=y] {
+<<SWEEP:pp:beta_rep>>
+};
+\addplot[color=cPurple, mark=pentagon*] table[x=x, y=y] {
+<<SWEEP:pp:hpsf>>
+};
+\addplot[color=cBlue, mark=*, line width=1.4pt] table[x=x, y=y] {
+<<SWEEP:pp:ricor>>
+};
+\addplot[color=cTeal, dashed, mark=o] table[x=x, y=y] {
+<<SWEEP:pp:oracle>>
+};
+\addplot[color=cRed, dashed, mark=none] table[x=x, y=y] {
+<<SWEEP:pp:no_comm>>
+};
+\end{axis}
+\end{tikzpicture}
+
+\pgfplotslegendfromname{blegend}
+\caption{Loss sweep: task metric under Bernoulli message loss only (mean over ten seeds, 500 episodes per loss level and seed).}
+\label{fig:bsweep}
+\end{figure}
+
+\subsection{Reliability Estimation}
+\label{sec:brel}
+
+Table~\ref{tab:brel} reports the reliability metrics. About 40\% of all delivered messages in the test conditions were unreliable (stale or altered): 39.5\% in TJ and 43.9\% in PP. All learned estimators separated reliable from unreliable messages well, with AUROC of 0.974--0.991, and accepted 4.4--6.0\% of the unreliable messages. ADMAC-F's single head was slightly better calibrated than \method{}'s factorized estimator (ECE 0.022 versus 0.029 in TJ and 0.012 versus 0.025 in PP), and the ablation without the channel--content split had the lowest ECE in TJ. The classical Beta-reputation model accepted about 70\% of the unreliable messages (FAR 0.710 in TJ and 0.676 in PP) and had AUROC of 0.71--0.75. In PP, \method{}'s false rejection rate (1.7\%) was lower than in TJ (7.3\%). These results replicate the main finding of the preliminary study on \textsc{HierFire}: learned per-message reliability is much better than outcome-counting reputation when interaction outcomes are not observed, but the factorized, evidential design is not better calibrated than a single learned head.
+
+\begin{table}[t]
+\centering
+\caption{Reliability estimation on messages pooled over all test conditions (mean over ten seeds with 95\% bootstrap interval). ECE, Brier, and AUROC refer to the estimated reliability, and FAR and FRR to the actual gate decisions. Configurations without a reliability estimate show only FAR and FRR.}
+\label{tab:brel}
+\setlength{\tabcolsep}{3pt}
+\footnotesize
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Estimator & ECE & Brier & AUROC & FAR & FRR \\
+\midrule
+\multicolumn{6}{@{}l}{\textit{Traffic Junction}} \\
+<<TAB:tab_rel_tj>>
+\midrule
+\multicolumn{6}{@{}l}{\textit{Predator--Prey}} \\
+<<TAB:tab_rel_pp>>
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Operating Modes and Ablations}
+\label{sec:bablation}
+
+The learned mode selector did not adapt to the channel condition (Table~\ref{tab:bmodes}). In TJ it spent 99.7--99.8\% of the steps in selective mode in every condition group. In PP it spent 70\% of the steps in selective and 30\% in fallback mode, with the same shares under clean communication as under faults. The same split appeared after three times longer training (Section~\ref{sec:bfollow}). In all ten seeds of both benchmarks, it spent less than half of the clean-communication steps in normal mode. The fixed hysteresis rule, in contrast, stayed in normal mode under clean communication (99.7\% in TJ and 93.3\% in PP) and switched to selective mode under faults. This repeats the failure of the learned selector observed on \textsc{HierFire} (Appendix~\ref{sec:recovery}).
+
+None of the ablations of the reliability estimator, uncertainty term, risk term, or mode selector changed any metric significantly after Holm correction (Tables~\ref{tab:bablation_tj} and~\ref{tab:bablation_pp}). The only significant ablation was removing the shield in TJ (5 of 25 TJ comparisons significant, 0 of 12 in PP). In PP, every ablation had a lower mean capture rate than the full method under compound and held-out faults, by 2.8--6.6 points, but with ten seeds none of these differences was significant. In TJ, the configuration without the risk term ($\kappa=0$) had a higher mean success than the full method in every group, again without a significant difference. The data therefore do not show that any single component other than the shield is needed.
+
+\begin{table}[t]
+\centering
+\caption{Share of steps (\%) in normal (N), selective (S), and fallback (F) mode, mean over ten seeds and over the conditions of each group.}
+\label{tab:bmodes}
+\setlength{\tabcolsep}{4pt}
+\footnotesize
+\begin{tabular}{@{}llccc@{\hspace{12pt}}ccc@{}}
+\toprule
+ & & \multicolumn{3}{c}{Traffic Junction} & \multicolumn{3}{c}{Predator--Prey} \\
+\cmidrule(lr){3-5}\cmidrule(l){6-8}
+Mode selector & Group & N & S & F & N & S & F \\
+\midrule
+<<TAB:tab_modes_joint>>
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Traffic Junction ablations: success (\%), compound-fault cost and CVaR, and ECE of the reliability estimate (mean with 95\% bootstrap interval over ten seeds).}
+\label{tab:bablation_tj}
+\setlength{\tabcolsep}{2.5pt}
+\footnotesize
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{Success (\%)} & \multicolumn{2}{c}{Compound} & \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-6}
+Configuration & Clean & Comp. & Held & Cost & CVaR & ECE \\
+\midrule
+<<TAB:tab_ablation_tj>>
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Predator--Prey ablations: capture rate (\%), compound-fault return, and ECE of the reliability estimate (mean with 95\% bootstrap interval over ten seeds). The risk term and the shield are inactive in PP.}
+\label{tab:bablation_pp}
+\setlength{\tabcolsep}{3pt}
+\footnotesize
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{Capture (\%)} & & \\
+\cmidrule(lr){2-4}
+Configuration & Clean & Comp. & Held & Return & ECE \\
+\midrule
+<<TAB:tab_ablation_pp>>
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Computational Cost}
+\label{sec:bcost}
+
+\method{} was the most expensive configuration (Table~\ref{tab:bruntime}). Its decision latency, measured as wall-clock time per environment step for a batch of 250 episodes under C1, was 147.7\,ms in TJ and 61.8\,ms in PP, against 19.2\,ms and 23.1\,ms for Comm-MAPPO. Its training time was 20.7 and 31.3 minutes per run, against 7.3 and 17.5 minutes. The overhead was larger in TJ, where the leave-one-out passes of the risk term~\eqref{eq:risk} are active, than in PP, where they are not. We did not measure the share of each component. Timings were measured with six concurrent runs on a laptop CPU and are indicative only.
+
+\begin{table}[t]
+\centering
+\caption{Decision latency per environment step for a batch of 250 episodes under C1 (ms) and training time per run (min), mean with 95\% bootstrap interval over ten seeds.}
+\label{tab:bruntime}
+\setlength{\tabcolsep}{4pt}
+\footnotesize
+\begin{tabular}{@{}lcc@{\hspace{12pt}}cc@{}}
+\toprule
+ & \multicolumn{2}{c}{Traffic Junction} & \multicolumn{2}{c}{Predator--Prey} \\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Method & Latency & Training & Latency & Training \\
+\midrule
+<<TAB:tab_runtime_joint>>
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Follow-up Experiments: Longer Training and a Feasible Budget}
+\label{sec:bfollow}
+
+The two follow-up experiments of Section~\ref{sec:bprotocol} test whether the two main limitations of the study change its conclusions: the non-converged PP baselines and the infeasible TJ budget.
+
+\paragraph{Predator--Prey at three times the budget.} Table~\ref{tab:bfollow_pp} reports the PP configurations retrained for 1,200 iterations, and Table~\ref{tab:bfollow_pp_tests} the tests. Longer training did not make the baselines converge. Only 2--5 of 10 runs of each baseline met the criterion, against 9 of 10 for \method{} and 10 of 10 for No-Comm. In the 31 non-converged baseline runs, the validation score still changed by 2.3--10.1 points over the last quarter of training, with increases in 23 of them. Every method except Comm-MAPPO improved under compound faults, the baselines more than \method{}: HPSF rose from 74.4\% to 83.7\% and ADMAC-F from 74.6\% to 81.9\%, and \method{} from 84.2\% to 88.5\%. \method{} kept a significant advantage over all five baselines under compound faults (88.5\% versus 54.9--83.7\%, differences of +4.7 to +33.6 points). Under held-out faults, it was now significantly better than all five as well (85.6\% versus 62.4--80.2\%, +5.5 to +23.2 points). Its lead over the strongest baseline under compound faults narrowed from 9.6 to 4.7 points (HPSF, $p_{\mathrm{Holm}}=0.039$). Under clean communication, it had the lowest mean capture rate of the communicating methods (93.2\% versus 94.9--97.2\%), and none of these differences was significant. As in the main study, 13 of the 30 comparisons were significant, all in favor of \method{}.
+
+The per-condition pattern was also unchanged. In the five conditions with compromised senders other than slow drift (F6, C2, C3, U1, U3), \method{} reached 71.2--86.7\%, the best baseline in each condition 63.8--79.8\%, and No-Comm 86.3--87.3\%. The comparison with No-Comm, however, was less favorable than at the shorter budget, because No-Comm also improved. \method{} remained significantly above No-Comm under clean communication (+5.9 points) and isolated faults (+5.5), but its differences under compound (+1.9) and held-out faults ($-1.7$) were not significant (Holm family of four tests). At both budgets, every baseline was below No-Comm under compound and held-out faults. The learned mode selector again spent 70\% of the steps in selective and 30\% in fallback mode in every condition group. The reliability estimates of \method{} and ADMAC-F separated reliable from unreliable messages equally well (AUROC 0.994 for both), and ADMAC-F was again better calibrated (ECE 0.014 versus 0.021).
+
+\paragraph{Traffic Junction with a feasible budget.} Table~\ref{tab:bfollow_tj} reports the TJ configurations retrained with the budget $d=6$, and Table~\ref{tab:bfollow_tj_tests} the tests. The budget was met by the unshielded configurations but not by the shielded ones. For the four unshielded baselines and No-Comm, the multiplier ended at 0.07--2.52 and the training $\mathrm{CVaR}_{0.9}$ at 5.28--5.63. For HPSF, \method{}, and the oracle gate, the multiplier saturated at $\lambda_{\max}=20$ in every run, and the training $\mathrm{CVaR}_{0.9}$ was 16.03--24.70. The results repeated those at $d=2$. \method{} succeeded far more often than the unshielded baselines under clean communication (77.0\% versus 25.2--32.2\%) and isolated faults (37.7\% versus 26.4--29.3\%). It succeeded less often under compound faults (15.0\% versus 26.5--27.8\%) and held-out faults (20.3\% versus 26.2--28.5\%), with about nine times their compound-fault cost (21.23 versus 2.25--2.37 collisions per episode). Against HPSF, it was significantly better under isolated faults (+5.9 points) and significantly worse under held-out faults ($-6.9$), with higher cost. Of the 40 comparisons, 37 were significant, as at $d=2$. Beta-Rep produced exactly the outcomes of No-Comm in every seed and condition, so it met the budget without using messages. The TJ result is therefore not an artifact of the infeasible budget. With a budget that the unshielded policies meet, they still do not benefit from messages, and the shielded configurations still cannot meet it, which is consistent with the explanation in Section~\ref{sec:btj}.
+
+\begin{table}[t]
+\centering
+\caption{Follow-up: Predator--Prey after 1,200 iterations (three times the main budget). Converged runs and capture rate (\%) per condition group, mean over ten seeds with 95\% bootstrap interval over seeds.}
+\label{tab:bfollow_pp}
+\setlength{\tabcolsep}{3pt}
+\footnotesize
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Method & Converged & Clean & Isolated & Compound & Held-out \\
+\midrule
+<<FTAB:bench_pp_long:tab_main_pp_conv>>
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Follow-up: Predator--Prey after 1,200 iterations, difference \method{} minus baseline (capture rate in percentage points, return). Below each difference: Holm-adjusted $p$-value over the 30 comparisons; Hedges' $g$. $^{*}$: $p_{\mathrm{Holm}}<0.05$.}
+\label{tab:bfollow_pp_tests}
+\setlength{\tabcolsep}{2.5pt}
+\footnotesize
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{4}{c}{Capture rate} & \multicolumn{2}{c}{Return} \\
+\cmidrule(lr){2-5}\cmidrule(l){6-7}
+Baseline & Clean & Isolated & Compound & Held-out & Compound & Held-out \\
+\midrule
+<<FTAB:bench_pp_long:tab_tests_pp>>
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table*}[t]
+\centering
+\caption{Follow-up: Traffic Junction with cost budget $d=6$ (500 iterations). Converged runs, final Lagrange multiplier $\lambda$ and training $\mathrm{CVaR}_{0.9}$ of the cost over the last quarter of training, success rate (\%) per condition group, and mean episode cost under compound and held-out faults. Means over ten seeds. Bootstrap intervals are in the code archive. Conv.: converged runs; Iso.: isolated; Comp.: compound; Held: held-out.}
+\label{tab:bfollow_tj}
+\setlength{\tabcolsep}{4pt}
+\footnotesize
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+ & & & & \multicolumn{4}{c}{Success (\%)} & \multicolumn{2}{c}{Cost} \\
+\cmidrule(lr){5-8}\cmidrule(l){9-10}
+Method & Conv. & $\lambda$ & CVaR & Clean & Iso. & Comp. & Held & Comp. & Held \\
+\midrule
+<<FTAB:bench_tj_d6:tab_tj_followup>>
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{Follow-up: Traffic Junction with cost budget $d=6$, difference \method{} minus baseline (success in percentage points; mean cost in collisions per episode, where negative values favor \method{}). Below each difference: Holm-adjusted $p$-value over the 40 comparisons; Hedges' $g$. $^{*}$: $p_{\mathrm{Holm}}<0.05$. The family also contains the ten CVaR comparisons, which are not shown: all ten were significant, with higher CVaR for \method{} than for every baseline.}
+\label{tab:bfollow_tj_tests}
+\setlength{\tabcolsep}{2.5pt}
+\footnotesize
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{4}{c}{Success} & \multicolumn{2}{c}{Cost} \\
+\cmidrule(lr){2-5}\cmidrule(l){6-7}
+Baseline & Clean & Iso. & Comp. & Held & Comp. & Held \\
+\midrule
+<<FTAB:bench_tj_d6:tab_tests_tj_nocvar>>
+\bottomrule
+\end{tabular}
+\end{table*}

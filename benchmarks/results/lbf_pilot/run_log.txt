@@ -1,0 +1,17 @@
+2026-11-20 14:00:23 lbf_pilot: 15 jobs
+16:20:48 lbf_pilot comm_mappo s0 rc=0 8425s
+16:23:17 lbf_pilot comm_mappo s1 rc=0 8574s
+16:24:33 lbf_pilot comm_mappo s2 rc=0 8649s
+16:26:22 lbf_pilot no_comm s1 rc=0 8759s
+16:26:25 lbf_pilot no_comm s0 rc=0 8762s
+16:49:49 lbf_pilot admac s1 rc=0 10165s
+16:49:56 lbf_pilot admac s0 rc=0 10173s
+16:50:03 lbf_pilot admac s2 rc=0 10179s
+17:17:45 lbf_pilot hpsf s0 rc=0 11841s
+17:18:00 lbf_pilot hpsf s2 rc=0 11857s
+17:18:09 lbf_pilot hpsf s1 rc=0 11866s
+17:23:27 lbf_pilot ricor s0 rc=0 12183s
+17:23:28 lbf_pilot ricor s1 rc=0 12185s
+17:23:29 lbf_pilot ricor s2 rc=0 12186s
+17:40:34 lbf_pilot no_comm s2 rc=0 4786s
+ALL DONE

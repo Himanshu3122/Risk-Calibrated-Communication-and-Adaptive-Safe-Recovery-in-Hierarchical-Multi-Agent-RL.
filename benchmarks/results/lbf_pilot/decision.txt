@@ -1,0 +1,10 @@
+runs per method: {'ricor': 3, 'hpsf': 3, 'admac': 3, 'comm_mappo': 3, 'no_comm': 3}
+method              clean      isolated      compound      held-out
+ricor         0.832±0.037   0.829±0.036   0.827±0.025   0.804±0.008
+hpsf          0.883±0.016   0.864±0.014   0.867±0.012   0.795±0.017
+admac         0.881±0.010   0.881±0.009   0.854±0.002   0.814±0.005
+comm_mappo    0.881±0.004   0.833±0.006   0.720±0.016   0.684±0.013
+no_comm       0.808±0.018   0.805±0.023   0.820±0.022   0.799±0.024
+rule 1 (Comm-MAPPO - No-Comm, clean >= 0.05): +0.073 -> PASS
+rule 2 (RiCoR - best baseline, compound >= 0): -0.040 -> FAIL
+DECISION: STOP

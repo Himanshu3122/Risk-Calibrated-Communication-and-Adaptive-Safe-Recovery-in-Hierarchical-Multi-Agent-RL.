@@ -6,7 +6,10 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Code Style: Ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
-Official research implementation of *"Risk-Calibrated Communication and Adaptive Safe Recovery in Hierarchical Multi-Agent Reinforcement Learning under Compound Communication Failures"*.
+Official research implementation of *"Risk-Calibrated Message Gating in Multi-Agent Reinforcement Learning: Robustness to Misleading Senders and Its Limits"* (previous title: *"Risk-Calibrated Communication and Adaptive Safe Recovery in Hierarchical Multi-Agent Reinforcement Learning under Compound Communication Failures"*).
+
+> [!NOTE]
+> **Second revision (2026-11):** The main evaluation is now a benchmark study on Traffic Junction and Predator–Prey, run with 10 seeds and 1,000 test episodes per condition. It comprises 240 runs plus 160 runs from two follow-up experiments. Its code, all 400 result files and the generated tables are in [`benchmarks/`](benchmarks/README.md), together with a 15-run pilot on Level-Based Foraging and the decision rule fixed before it. The HierFire study described below is now a preliminary appendix of the manuscript.
 
 ---
 

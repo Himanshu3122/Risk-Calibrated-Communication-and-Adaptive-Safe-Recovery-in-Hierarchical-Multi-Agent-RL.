@@ -1,0 +1,2 @@
+# exact copies of the code used for the main study; keep bytes unchanged so SHA-256 hashes match
+benchmarks/code/main_study_versions/** -text
