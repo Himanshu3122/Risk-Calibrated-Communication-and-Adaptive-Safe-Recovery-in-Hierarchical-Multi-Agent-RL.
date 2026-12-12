@@ -7,7 +7,7 @@ This folder holds the code, raw results and generated tables for the benchmark s
 | Path | Contents |
 |---|---|
 | `code/` | Vectorized environments (`envs.py`), channel and fault model (`channel.py`), methods and training (`core.py`, `train.py`), study runners (`run_study.py`, `run_followup.py`, `run_lbf.py`), aggregation and tests (`aggregate.py`, `nocomm_tests.py`, `conv_details.py`, `lbf_decision.py`, `lbf_pilot_table.py`), the check of Level-Based Foraging against the official package (`test_lbf.py`), and the generator of the manuscript sections (`make_sections.py`, `sections_template.tex`). |
-| `code/main_study_versions/` | `train.py`, `aggregate.py`, `core.py` and `envs.py` exactly as used for the main study. Their SHA-256 hashes match `results/main/CODE_SHA256.txt`. |
+| `code/main_study_versions/` | `train.py`, `aggregate.py`, `core.py` and `envs.py` exactly as used for the main study. Their SHA-256 hashes match `results/main/CODE_SHA256.txt`. This copy of `aggregate.py` labels the oracle gate and No-Comm "(bound)". The tables in `tables/` use "(ref.)", the label used in the paper, because these configurations are references, not bounds. |
 | `results/main/` | Main study: 240 runs (13 Traffic Junction and 11 Predator–Prey configurations × seeds 0–9). It has one JSON file per run, with the training log, validation curve, test results for 14 conditions, the loss sweep and the reliability metrics. `study_log.txt` lists the exit code and duration of every run. |
 | `results/pp_long/` | Follow-up 1: the 8 Predator–Prey main configurations trained for 1,200 iterations (3× the main budget), 80 runs. |
 | `results/tj_d6/` | Follow-up 2: the 8 Traffic Junction main configurations with cost budget d = 6 instead of d = 2, 80 runs. |

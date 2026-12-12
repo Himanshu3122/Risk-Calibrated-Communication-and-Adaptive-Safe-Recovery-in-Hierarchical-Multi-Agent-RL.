@@ -33,7 +33,7 @@ ABL = {"tj": ["ricor", "ricor_no_split", "ricor_no_unc", "ricor_kappa0", "ricor_
        "pp": ["ricor", "ricor_no_split", "ricor_no_unc", "ricor_fixed"]}
 NAMES = {
     "comm_mappo": "Comm-MAPPO", "comm_drop": "Comm-MAPPO+Drop", "admac": "ADMAC-F", "beta_rep": "Beta-Rep",
-    "hpsf": "HPSF", "ricor": r"\method{}", "oracle": "Oracle gate (bound)", "no_comm": "No-Comm (bound)",
+    "hpsf": "HPSF", "ricor": r"\method{}", "oracle": "Oracle gate (ref.)", "no_comm": "No-Comm (ref.)",
     "ricor_no_split": "w/o channel/content split", "ricor_no_unc": "w/o uncertainty (point est.)",
     "ricor_kappa0": r"w/o risk conditioning ($\kappa=0$)", "ricor_fixed": "w/o learned modes (fixed rule)",
     "ricor_no_shield": "w/o safety shield",

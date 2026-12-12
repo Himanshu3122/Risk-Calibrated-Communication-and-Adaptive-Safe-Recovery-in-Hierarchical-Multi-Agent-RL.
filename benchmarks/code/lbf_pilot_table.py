@@ -16,7 +16,7 @@ from aggregate import converged
 src, out = sys.argv[1], sys.argv[2]
 os.makedirs(out, exist_ok=True)
 METHODS = [("comm_mappo", "Comm-MAPPO"), ("admac", "ADMAC-F"), ("hpsf", "HPSF"), ("ricor", r"\method{}"),
-           ("no_comm", "No-Comm (bound)")]
+           ("no_comm", "No-Comm (ref.)")]
 GROUPS = {"clean": ["clean"], "iso": ["F1", "F2", "F3", "F4", "F5", "F6"], "comp": ["C1", "C2", "C3"],
           "held": ["U1", "U2", "U3", "U4"], "U3": ["U3"]}
 summ = {}
