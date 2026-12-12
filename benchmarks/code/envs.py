@@ -156,6 +156,26 @@ class TrafficJunction:
         out = np.where(self.active & (act == 0) & unsafe, 1, act)
         return out, (self.active & (act == 0) & unsafe)
 
+    def shield_reach(self, act, content, accept, mask_valid, acc_raw, last, age, has):
+        """Reachability shield (TJ follow-up 3): the rules of shield() for accepted reports, plus,
+        for every sender whose current report is not accepted, the cells its last accepted report
+        could have reached since (route index p, ..., p + age; one cell per step) are treated as
+        possibly occupied, and a car brakes if its next cell is among them."""
+        out, trig = self.shield(act, content, accept, mask_valid)
+        r, c = self.cells()
+        nr = np.where(self.route == 0, r, r + 1)
+        nc = np.where(self.route == 0, c + 1, c)
+        unknown = has & ~acc_raw & (last[..., 0] > 0.5)
+        horiz = last[..., 3] > 0.5
+        p = np.where(horiz, np.rint(last[..., 1] * 6), np.rint(last[..., 2] * 6)).astype(np.int64)
+        hi = p + age
+        nr3, nc3 = nr[:, :, None], nc[:, :, None]
+        hit_h = horiz & (nr3 == self.JUNC) & (nc3 >= p) & (nc3 <= hi)
+        hit_v = ~horiz & (nc3 == self.JUNC) & (nr3 >= p) & (nr3 <= hi)
+        unsafe = (unknown & (hit_h | hit_v)).any(2)
+        extra = self.active & (out == 0) & unsafe
+        return np.where(extra, 1, out), trig | extra
+
     def metrics(self, ep_rew, ep_cost, ep_coll):
         return {"success": (ep_coll == 0).astype(np.float32)}
 

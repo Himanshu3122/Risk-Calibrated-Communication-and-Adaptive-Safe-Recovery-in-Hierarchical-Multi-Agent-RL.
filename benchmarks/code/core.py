@@ -46,6 +46,9 @@ METHODS = {
     "ricor_kappa0": dict(gate="ricor", modes="learned", shield=True, kappa=0.0),
     "ricor_fixed": dict(gate="ricor", modes="fixed", shield=True),
     "ricor_no_shield": dict(gate="ricor", modes="learned", shield=False),
+    # TJ follow-up 3 (decided after the main study): shield that treats unaccepted reports as unknown
+    "ricor_reach": dict(gate="ricor", modes="learned", shield="reach"),
+    "oracle_reach": dict(gate="oracle", shield="reach"),
 }
 
 
@@ -192,6 +195,9 @@ class Runner:
         outage = np.zeros((B, N))
         last_acc = np.zeros((B, N, N, d), np.float32)
         has_acc = np.zeros((B, N, N), bool)
+        sh_last = np.zeros((B, N, N, d), np.float32)  # reachability shield memory
+        sh_age = np.zeros((B, N, N), np.int64)
+        sh_has = np.zeros((B, N, N), bool)
         traj = {k: [] for k in [
             "obs", "content", "w", "valid", "mode", "act", "act_exec", "logp", "mask", "state", "rew", "cost",
             "xi", "mact", "mlogp", "switch", "meta", "feat", "y_ch", "y_cr", "relvalid", "truth", "pin",
@@ -304,7 +310,15 @@ class Runner:
                 a = a.numpy().reshape(B, N)
             stats["lat"] += time.perf_counter() - t0
             a_exec = a
-            if cfg["shield"]:
+            if cfg["shield"] == "reach":
+                acc_raw = msg["valid"] & ~eye & (w_gate >= 0.5)
+                age_now = np.rint(msg["meta"][..., 1] * 10).astype(np.int64)
+                sh_last = np.where(acc_raw[..., None], msg["content"], sh_last)
+                sh_age = np.where(acc_raw, age_now, sh_age + 1)
+                sh_has = sh_has | acc_raw
+                a_exec, trig = env.shield_reach(a, content, w >= 0.5, valid, acc_raw, sh_last, sh_age, sh_has)
+                stats["shield"] += int(trig.sum())
+            elif cfg["shield"]:
                 a_exec, trig = env.shield(a, content, w >= 0.5, valid)
                 stats["shield"] += int(trig.sum())
             r, c, info = env.step(a_exec)

@@ -1,0 +1,2 @@
+3.12.15 (main, Oct 21 2026, 17:48:33) [MSC v.1944 64 bit (AMD64)]
+torch 2.5.1+cpu numpy 2.5.5 scipy 1.18.1
